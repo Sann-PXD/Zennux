@@ -52,9 +52,6 @@ class KeepService : Service() {
         Terms.onEmpty?.invoke()
     }
 
-    // Aplikasi digeser dari recent: matikan semua sesi dan notif
-    override fun onTaskRemoved(rootIntent: Intent?) = quit()
-
     private fun release() {
         lock?.let { if (it.isHeld) it.release() }
         lock = null
