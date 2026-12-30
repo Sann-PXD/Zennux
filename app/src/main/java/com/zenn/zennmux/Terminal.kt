@@ -3,6 +3,7 @@ package com.zenn.zennmux
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.os.SystemClock
 import android.system.Os
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -20,13 +21,15 @@ object Terms : TerminalSessionClient, TerminalViewClient {
     var ctrl by mutableStateOf(false)
     var alt by mutableStateOf(false)
     var view: TerminalView? = null
+    var onEmpty: (() -> Unit)? = null
+    private val started = HashMap<TerminalSession, Long>()
 
     fun add(c: Context) {
         val files = c.filesDir.absolutePath
         val native = c.applicationInfo.nativeLibraryDir
         val lib = File(files, "lib").apply { mkdirs() }
         val talloc = File(lib, "libtalloc.so.2")
-        talloc.delete() // path native berubah tiap update APK
+        talloc.delete()
         Os.symlink("$native/libtalloc.so", talloc.path)
 
         val root = "/data/data/com.termux/files"
@@ -49,6 +52,7 @@ object Terms : TerminalSessionClient, TerminalViewClient {
             "$native/libproot.so", files, args.toTypedArray(),
             env.map { "${it.key}=${it.value}" }.toTypedArray(), 5000, this
         )
+        started[s] = SystemClock.elapsedRealtime()
         sessions += s
         show(s)
     }
@@ -56,6 +60,22 @@ object Terms : TerminalSessionClient, TerminalViewClient {
     fun show(s: TerminalSession) {
         current = s
         view?.attachSession(s)
+    }
+
+    fun remove(s: TerminalSession) {
+        if (!sessions.remove(s)) return
+        started.remove(s)
+        s.finishIfRunning()
+        if (s == current) sessions.lastOrNull()?.let { show(it) } ?: run { current = null }
+        if (sessions.isEmpty()) onEmpty?.invoke()
+    }
+
+    fun killAll() {
+        val all = sessions.toList()
+        sessions.clear()
+        started.clear()
+        current = null
+        all.forEach { it.finishIfRunning() }
     }
 
     fun send(text: String) { current?.write(text) }
@@ -75,10 +95,10 @@ object Terms : TerminalSessionClient, TerminalViewClient {
     override fun onTextChanged(s: TerminalSession?) { if (s == current) view?.onScreenUpdated() }
     override fun onTitleChanged(s: TerminalSession?) {}
     override fun onSessionFinished(s: TerminalSession?) {
-        // biarkan tab terbuka jika gagal, agar pesan error terbaca
-        if (s == null || s.exitStatus != 0) return
-        sessions.remove(s)
-        if (s == current) sessions.lastOrNull()?.let { show(it) } ?: run { current = null }
+        if (s == null) return
+        // gagal saat baru dibuka: biarkan agar error terbaca (Enter untuk tutup)
+        val age = SystemClock.elapsedRealtime() - (started[s] ?: 0L)
+        if (s.exitStatus == 0 || age > 3000) remove(s)
     }
     override fun onCopyTextToClipboard(s: TerminalSession?, text: String?) {
         view?.context?.getSystemService(ClipboardManager::class.java)
@@ -97,7 +117,11 @@ object Terms : TerminalSessionClient, TerminalViewClient {
     override fun shouldUseCtrlSpaceWorkaround() = false
     override fun isTerminalViewSelected() = true
     override fun copyModeChanged(copyMode: Boolean) {}
-    override fun onKeyDown(code: Int, e: KeyEvent?, s: TerminalSession?) = false
+    override fun onKeyDown(code: Int, e: KeyEvent?, s: TerminalSession?): Boolean {
+        if (code != KeyEvent.KEYCODE_ENTER || s == null || s.isRunning) return false
+        remove(s)
+        return true
+    }
     override fun onKeyUp(code: Int, e: KeyEvent?) = false
     override fun onLongPress(e: MotionEvent?) = false
     override fun readControlKey() = ctrl
@@ -107,6 +131,10 @@ object Terms : TerminalSessionClient, TerminalViewClient {
     override fun onCodePoint(cp: Int, ctrlDown: Boolean, s: TerminalSession?): Boolean {
         ctrl = false
         alt = false
+        if ((cp == 13 || cp == 10) && s != null && !s.isRunning) {
+            remove(s)
+            return true
+        }
         return false
     }
     override fun onEmulatorSet() {}
