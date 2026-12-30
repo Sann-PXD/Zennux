@@ -21,5 +21,15 @@
             </intent-filter>
         </activity>
         <service android:name=".KeepService" />
+        <provider
+            android:name=".HomeProvider"
+            android:authorities="com.zenn.zennmux.documents"
+            android:exported="true"
+            android:grantUriPermissions="true"
+            android:permission="android.permission.MANAGE_DOCUMENTS">
+            <intent-filter>
+                <action android:name="android.content.action.DOCUMENTS_PROVIDER" />
+            </intent-filter>
+        </provider>
     </application>
 </manifest>
