@@ -1,0 +1,59 @@
+name: Build
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.7' }
+      - name: Keystore
+        run: |
+          if [ ! -f app/zenn-release.jks ]; then
+            keytool -genkeypair -keystore app/zenn-release.jks -alias zenn -keyalg RSA -keysize 2048 \
+              -validity 10000 -storepass zennmanager -keypass zennmanager -dname "CN=Zenn"
+            git config user.name github-actions
+            git config user.email github-actions@github.com
+            git add -f app/zenn-release.jks
+            git commit -m "add keystore"
+            git push origin HEAD:${{ github.event.repository.default_branch }}
+          fi
+      - name: Ambil proot
+        run: |
+          BASE=https://packages.termux.dev/apt/termux-main
+          curl -fsSL $BASE/dists/stable/main/binary-aarch64/Packages -o Packages
+          for p in proot libtalloc libandroid-shmem; do
+            f=$(awk -v p="$p" '$1=="Package:"{n=$2} $1=="Filename:" && n==p {print $2}' Packages)
+            curl -fsSL "$BASE/$f" -o $p.deb
+            dpkg-deb -x $p.deb deb
+          done
+          U=deb/data/data/com.termux/files/usr
+          J=app/src/main/jniLibs/arm64-v8a
+          mkdir -p $J
+          cp $U/bin/proot $J/libproot.so
+          cp $U/libexec/proot/loader $J/libproot-loader.so
+          cp -L $U/lib/libtalloc.so.2 $J/libtalloc.so
+          cp $U/lib/libandroid-shmem.so $J/
+      - name: Build
+        run: gradle assembleRelease -PversionCode=${{ github.run_number }}
+      - name: Siapkan rilis
+        run: |
+          V=$(grep VERSION_NAME gradle.properties | cut -d= -f2)
+          echo "V=$V" >> $GITHUB_ENV
+          cp app/build/outputs/apk/release/app-release.apk Zennmux-v$V.apk
+          echo "Build #${{ github.run_number }}: ${{ github.event.head_commit.message }}" > notes.md
+          echo "SHA256: $(sha256sum Zennmux-v$V.apk | cut -d' ' -f1)" >> notes.md
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.V }}
+          name: Zennmux v${{ env.V }}
+          body_path: notes.md
+          files: Zennmux-v${{ env.V }}.apk
