@@ -1,14 +1,26 @@
+import java.net.URI
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
 }
+
+// Font pixel diunduh otomatis saat build
+val pixel = file("src/main/assets/pixel.ttf")
+if (!pixel.exists()) {
+    pixel.parentFile.mkdirs()
+    val bytes = URI("https://cdn.jsdelivr.net/gh/IdreesInc/Monocraft@main/dist/Monocraft-ttf/Monocraft.ttf")
+        .toURL().readBytes()
+    pixel.writeBytes(bytes)
+}
+
 android {
     namespace = "com.zenn.zennmux"
     compileSdk = 34
     defaultConfig {
         applicationId = "com.zenn.zennmux"
         minSdk = 24
-        targetSdk = 28 // wajib 28 agar binary di data app bisa dieksekusi
+        targetSdk = 28
         versionCode = (findProperty("versionCode") as String?)?.toInt() ?: 1
         versionName = property("VERSION_NAME") as String
         ndk { abiFilters += "arm64-v8a" }
