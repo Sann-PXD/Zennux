@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.termux.view.TerminalView
+import com.termux.view.TerminalViewClient
 import java.io.File
 import kotlin.concurrent.thread
 import kotlinx.coroutines.Dispatchers
@@ -73,7 +74,9 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        Terms.onEmpty = null
+        // sesi tetap jalan; notif dicabut saat sesi terakhir selesai
+        val app = applicationContext
+        Terms.onEmpty = { app.stopService(Intent(app, KeepService::class.java)) }
         Terms.view = null
         super.onDestroy()
     }
@@ -84,6 +87,15 @@ class MainActivity : ComponentActivity() {
             return true
         }
         return super.dispatchKeyEvent(event)
+    }
+
+    private val client = object : TerminalViewClient by Terms {
+        override fun onScale(scale: Float): Float {
+            if (scale in 0.9f..1.1f) return scale
+            prefs.font = (prefs.font + if (scale > 1f) 1 else -1).coerceIn(8, 28)
+            prefs.save()
+            return 1f
+        }
     }
 
     @OptIn(ExperimentalFoundationApi::class)
@@ -134,6 +146,7 @@ class MainActivity : ComponentActivity() {
             return
         }
 
+        LaunchedEffect(prefs.theme) { applyScheme(schemes[prefs.theme]) }
         LaunchedEffect(Unit) {
             setupScript()
             if (Terms.sessions.isEmpty()) Terms.add(applicationContext)
@@ -204,7 +217,7 @@ class MainActivity : ComponentActivity() {
                         Modifier.combinedClickable(
                             onClick = { Terms.show(s) },
                             onLongClick = { if (Terms.sessions.size > 1) closing = i }
-                        ).padding(horizontal = 14.dp, vertical = 14.dp)
+                        ).padding(14.dp)
                     )
                 }
                 Key("+") { Terms.add(applicationContext) }
@@ -213,14 +226,15 @@ class MainActivity : ComponentActivity() {
                 Key("⌘K") { palette = true }
                 Key("⚙") { settings = true }
             }
-            Box(Modifier.weight(1f).fillMaxWidth().background(Color.Black)) {
+            val termBg = Color(android.graphics.Color.parseColor(schemes[prefs.theme].bg))
+            Box(Modifier.weight(1f).fillMaxWidth().background(termBg)) {
                 wall?.let {
-                    Image(it, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop, alpha = 0.45f)
+                    Image(it, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop, alpha = prefs.alpha)
                 }
                 AndroidView(
                     factory = { c ->
                         TerminalView(c, null).apply {
-                            setTerminalViewClient(Terms)
+                            setTerminalViewClient(client)
                             setTextSize((prefs.font * resources.displayMetrics.density).toInt())
                             setTypeface(pixel)
                             isFocusable = true
