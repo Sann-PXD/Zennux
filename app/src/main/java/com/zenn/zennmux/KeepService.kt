@@ -17,7 +17,7 @@ class KeepService : Service() {
                 .createNotificationChannel(NotificationChannel("run", "Zennmux", NotificationManager.IMPORTANCE_LOW))
             Notification.Builder(this, "run")
         } else Notification.Builder(this)
-        startForeground(1, builder.setContentTitle("Zennmux running").setSmallIcon(R.drawable.ic_zennmux_logo).build())
+        startForeground(1, builder.setContentTitle("Zennmux running").setSmallIcon(R.drawable.ic_fg).build())
         return START_NOT_STICKY
     }
 }
