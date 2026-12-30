@@ -1,7 +1,12 @@
 package com.zenn.zennmux
 
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.system.Os
 import android.system.OsConstants
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -18,6 +23,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.*
@@ -28,7 +34,7 @@ import java.io.File
 private fun isLink(f: File) = runCatching { OsConstants.S_ISLNK(Os.lstat(f.path).st_mode) }.getOrDefault(false)
 
 // Tidak pernah masuk ke dalam symlink
-private fun remove(f: File) {
+fun remove(f: File) {
     if (!isLink(f) && f.isDirectory) f.listFiles()?.forEach { remove(it) }
     f.delete()
 }
@@ -39,6 +45,21 @@ private fun copy(from: File, to: File) {
         check(to.mkdirs() || to.isDirectory)
         from.listFiles()?.forEach { copy(it, File(to, it.name)) }
     } else from.copyTo(to)
+}
+
+// File manager bawaan Android, tempat Android/data dan obb bisa dibuka
+private fun openSystemFiles(c: Context) {
+    val root = Uri.parse("content://com.android.externalstorage.documents/root/primary")
+    val targets = listOf(
+        "com.google.android.documentsui" to "com.android.documentsui.files.FilesActivity",
+        "com.android.documentsui" to "com.android.documentsui.files.FilesActivity",
+        "com.android.documentsui" to "com.android.documentsui.FilesActivity"
+    )
+    val intents = targets.map { (pkg, cls) ->
+        Intent(Intent.ACTION_VIEW, root).setComponent(ComponentName(pkg, cls))
+    } + Intent("android.provider.action.BROWSE", root)
+    val opened = intents.any { runCatching { c.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess }
+    if (!opened) Toast.makeText(c, "File manager sistem tidak ditemukan", Toast.LENGTH_SHORT).show()
 }
 
 private val rules = listOf(
@@ -97,6 +118,7 @@ private fun Editor(file: File, onClose: () -> Unit) {
 
 @Composable
 fun FilesScreen(home: File, onClose: () -> Unit) {
+    val context = LocalContext.current
     var dir by remember { mutableStateOf(home) }
     var open by remember { mutableStateOf<File?>(null) }
     var name by remember { mutableStateOf("") }
@@ -127,10 +149,11 @@ fun FilesScreen(home: File, onClose: () -> Unit) {
     }
 
     Column(Modifier.fillMaxSize().padding(8.dp)) {
-        Row {
+        Row(Modifier.horizontalScroll(rememberScrollState())) {
             TextButton(onClose) { Text("Terminal") }
             TextButton({ dir = home }) { Text("Home") }
             TextButton({ dir = File("/storage/emulated/0") }) { Text("Shared") }
+            TextButton({ openSystemFiles(context) }) { Text("Data/OBB") }
             clip?.let { (src, cut) ->
                 TextButton({
                     act {
