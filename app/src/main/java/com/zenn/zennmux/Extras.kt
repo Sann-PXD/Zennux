@@ -19,6 +19,34 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
+import com.termux.terminal.TerminalColors
+import java.util.Properties
+
+// nama, background, foreground, 16 warna ANSI
+class Scheme(val name: String, val bg: String, val fg: String, val ansi: String)
+
+val schemes = listOf(
+    Scheme("Default", "#000000", "#ffffff", ""),
+    Scheme("Dracula", "#282a36", "#f8f8f2",
+        "#21222c #ff5555 #50fa7b #f1fa8c #bd93f9 #ff79c6 #8be9fd #f8f8f2 #6272a4 #ff6e6e #69ff94 #ffffa5 #d6acff #ff92df #a4ffff #ffffff"),
+    Scheme("Nord", "#2e3440", "#d8dee9",
+        "#3b4252 #bf616a #a3be8c #ebcb8b #81a1c1 #b48ead #88c0d0 #e5e9f0 #4c566a #bf616a #a3be8c #ebcb8b #81a1c1 #b48ead #8fbcbb #eceff4"),
+    Scheme("Minecraft", "#0f1a0a", "#7cfc4c",
+        "#1b1b1b #c0392b #55ff55 #ffff55 #5555ff #aa55aa #55ffff #c6c6c6 #555555 #ff5555 #7cfc4c #ffff88 #7777ff #ff55ff #88ffff #ffffff")
+)
+
+fun applyScheme(s: Scheme) {
+    val p = Properties()
+    if (s.ansi.isNotEmpty()) {
+        p["background"] = s.bg
+        p["foreground"] = s.fg
+        p["cursor"] = s.fg
+        s.ansi.split(" ").forEachIndexed { i, c -> p["color$i"] = c }
+    }
+    TerminalColors.COLOR_SCHEME.updateWith(p)
+    Terms.sessions.forEach { it.emulator?.mColors?.reset() }
+    Terms.view?.invalidate()
+}
 
 class Prefs(c: Context) {
     private val store = c.getSharedPreferences("zenn", Context.MODE_PRIVATE)
@@ -28,9 +56,11 @@ class Prefs(c: Context) {
     var auto by mutableStateOf(store.getBoolean("auto", true))
     var wake by mutableStateOf(store.getBoolean("wake", false))
     var repo by mutableStateOf(store.getString("repo", "") ?: "")
+    var alpha by mutableFloatStateOf(store.getFloat("alpha", 0.45f))
+    var theme by mutableIntStateOf(store.getInt("theme", 0))
     fun save() = store.edit().putBoolean("darker", darker).putInt("font", font)
         .putBoolean("keys", keys).putBoolean("auto", auto).putBoolean("wake", wake)
-        .putString("repo", repo).apply()
+        .putString("repo", repo).putFloat("alpha", alpha).putInt("theme", theme).apply()
 }
 
 fun Modifier.glass() = background(Brush.linearGradient(listOf(Color(0xF02C2C34), Color(0xF01C1C1E))), RoundedCornerShape(18.dp))
@@ -94,6 +124,12 @@ fun Settings(p: Prefs, version: String, onRepair: () -> Unit, onUpdate: () -> Un
                 toggle("Wake lock", p.wake) { p.wake = it }
                 Text("Font ${p.font}")
                 Slider(p.font.toFloat(), { p.font = it.toInt(); p.save() }, valueRange = 8f..28f)
+                Text("Wallpaper ${(p.alpha * 100).toInt()}%")
+                Slider(p.alpha, { p.alpha = it; p.save() }, valueRange = 0f..1f)
+                Text("Warna terminal")
+                schemes.forEachIndexed { i, s ->
+                    TextButton({ p.theme = i; p.save() }) { Text(if (p.theme == i) "● ${s.name}" else s.name) }
+                }
                 TextButton({ if (confirm) onRepair() else confirm = true }) {
                     Text(if (confirm) "Yakin? Semua paket terpasang hilang" else "Reinstall bootstrap")
                 }
