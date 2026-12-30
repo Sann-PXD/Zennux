@@ -18,11 +18,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.termux.terminal.TerminalColors
 import java.util.Properties
 
-// nama, background, foreground, 16 warna ANSI
 class Scheme(val name: String, val bg: String, val fg: String, val ansi: String)
 
 val schemes = listOf(
@@ -89,13 +89,15 @@ fun Splash(onDone: () -> Unit) {
 @Composable
 fun Palette(actions: List<Pair<String, () -> Unit>>, onClose: () -> Unit) {
     var query by remember { mutableStateOf("") }
+    val context = LocalContext.current
+    val all = listOf<Pair<String, () -> Unit>>("Desktop X11" to { X11Activity.start(context) }) + actions
     AlertDialog(
         onDismissRequest = onClose,
         confirmButton = { TextButton(onClose) { Text("Tutup") } },
         title = { TextField(query, { query = it }, singleLine = true, placeholder = { Text("perintah...") }) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                actions.filter { it.first.contains(query, true) }.forEach { (label, action) ->
+                all.filter { it.first.contains(query, true) }.forEach { (label, action) ->
                     Text(label, Modifier.fillMaxWidth().clickable { onClose(); action() }.padding(12.dp))
                 }
             }
