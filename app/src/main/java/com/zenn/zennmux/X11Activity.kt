@@ -70,11 +70,19 @@ class X11Activity : Activity() {
         private var lastY = 0f
         private var moved = 0f
         private var fingers = 0
-        private var onExit = false
-        private val exitBox = RectF(16f, 16f, 196f, 104f)
+        private var pressed: RectF? = null
+        private val d = resources.displayMetrics.density
+        private val exitBox = RectF(8 * d, 8 * d, 72 * d, 36 * d)
+        private val backBox = RectF(8 * d, 42 * d, 72 * d, 70 * d)
         private val dst = RectF()
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 36f; color = Color.WHITE }
-        private val red = Paint().apply { color = Color.argb(210, 200, 40, 40) }
+        private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = 11 * d
+            textAlign = Paint.Align.CENTER
+            color = Color.argb(200, 255, 255, 255)
+        }
+        private val red = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(90, 220, 50, 50) }
+        private val gray = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(90, 90, 90, 100) }
 
         init {
             isFocusable = true
@@ -186,14 +194,20 @@ class X11Activity : Activity() {
                 val arrow = Path().apply { moveTo(x, y); lineTo(x, y + 34); lineTo(x + 9, y + 25); lineTo(x + 24, y + 25); close() }
                 canvas.drawPath(arrow, paint)
             }
-            canvas.drawRoundRect(exitBox, 20f, 20f, red)
-            canvas.drawText("EXIT", 62f, 73f, paint)
+            canvas.drawRoundRect(exitBox, 8 * d, 8 * d, red)
+            canvas.drawText("EXIT", exitBox.centerX(), exitBox.centerY() + 4 * d, label)
+            canvas.drawRoundRect(backBox, 8 * d, 8 * d, gray)
+            canvas.drawText("KEMBALI", backBox.centerX(), backBox.centerY() + 4 * d, label)
         }
 
         override fun onTouchEvent(e: MotionEvent): Boolean {
-            if (e.actionMasked == MotionEvent.ACTION_DOWN) onExit = exitBox.contains(e.x, e.y)
-            if (onExit) {
-                if (e.actionMasked == MotionEvent.ACTION_UP && exitBox.contains(e.x, e.y)) activity.exitDesktop()
+            if (e.actionMasked == MotionEvent.ACTION_DOWN) {
+                pressed = listOf(exitBox, backBox).firstOrNull { it.contains(e.x, e.y) }
+            }
+            pressed?.let {
+                if (e.actionMasked == MotionEvent.ACTION_UP && it.contains(e.x, e.y)) {
+                    if (it === exitBox) activity.exitDesktop() else activity.finish()
+                }
                 return true
             }
             val b = bitmap ?: return true
@@ -217,7 +231,6 @@ class X11Activity : Activity() {
                 MotionEvent.ACTION_UP -> if (moved < 20) when (fingers) {
                     1 -> click(1)
                     2 -> click(4)
-                    else -> activity.finish()
                 }
             }
             return true
