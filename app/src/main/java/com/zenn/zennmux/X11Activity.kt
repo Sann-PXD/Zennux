@@ -2,11 +2,15 @@ package com.zenn.zennmux
 
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.graphics.*
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.text.InputType
 import android.view.*
 import android.view.inputmethod.*
+import com.termux.terminal.TerminalSession
 import java.io.*
 import java.net.Socket
 import java.nio.ByteBuffer
@@ -44,7 +48,17 @@ class X11Activity : Activity() {
         super.onDestroy()
     }
 
-    class Screen(private val activity: Activity) : View(activity) {
+    // Tutup tab desktop: semua proses di dalamnya ikut mati
+    fun exitDesktop() {
+        desktop?.let {
+            if (Terms.sessions.size == 1) Terms.add(applicationContext)
+            Terms.remove(it)
+        }
+        desktop = null
+        finish()
+    }
+
+    class Screen(private val activity: X11Activity) : View(activity) {
         private var bitmap: Bitmap? = null
         private var socket: Socket? = null
         private var out: DataOutputStream? = null
@@ -56,8 +70,11 @@ class X11Activity : Activity() {
         private var lastY = 0f
         private var moved = 0f
         private var fingers = 0
+        private var onExit = false
+        private val exitBox = RectF(16f, 16f, 196f, 104f)
         private val dst = RectF()
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 36f; color = Color.WHITE }
+        private val red = Paint().apply { color = Color.argb(210, 200, 40, 40) }
 
         init {
             isFocusable = true
@@ -93,7 +110,6 @@ class X11Activity : Activity() {
                 val h = i.readUnsignedShort()
                 i.readFully(ByteArray(16))
                 i.readFully(ByteArray(i.readInt()))
-                // piksel 32-bit little endian, encoding raw
                 o.write(byteArrayOf(0, 0, 0, 0, 32, 24, 0, 1, 0, -1, 0, -1, 0, -1, 16, 8, 0, 0, 0, 0))
                 o.write(byteArrayOf(2, 0, 0, 1, 0, 0, 0, 0))
                 val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
@@ -158,21 +174,28 @@ class X11Activity : Activity() {
             canvas.drawColor(Color.BLACK)
             val b = bitmap
             if (b == null) {
-                canvas.drawText("Menunggu desktop... (cek terminal)", 40f, height / 2f, paint)
-                return
+                canvas.drawText("Menunggu desktop... (cek tab terminal)", 40f, height / 2f, paint)
+            } else {
+                val scale = minOf(width / b.width.toFloat(), height / b.height.toFloat())
+                val left = (width - b.width * scale) / 2
+                val top = (height - b.height * scale) / 2
+                dst.set(left, top, left + b.width * scale, top + b.height * scale)
+                canvas.drawBitmap(b, null, dst, null)
+                val x = left + cx * scale
+                val y = top + cy * scale
+                val arrow = Path().apply { moveTo(x, y); lineTo(x, y + 34); lineTo(x + 9, y + 25); lineTo(x + 24, y + 25); close() }
+                canvas.drawPath(arrow, paint)
             }
-            val scale = minOf(width / b.width.toFloat(), height / b.height.toFloat())
-            val left = (width - b.width * scale) / 2
-            val top = (height - b.height * scale) / 2
-            dst.set(left, top, left + b.width * scale, top + b.height * scale)
-            canvas.drawBitmap(b, null, dst, null)
-            val x = left + cx * scale
-            val y = top + cy * scale
-            val arrow = Path().apply { moveTo(x, y); lineTo(x, y + 34); lineTo(x + 9, y + 25); lineTo(x + 24, y + 25); close() }
-            canvas.drawPath(arrow, paint)
+            canvas.drawRoundRect(exitBox, 20f, 20f, red)
+            canvas.drawText("EXIT", 62f, 73f, paint)
         }
 
         override fun onTouchEvent(e: MotionEvent): Boolean {
+            if (e.actionMasked == MotionEvent.ACTION_DOWN) onExit = exitBox.contains(e.x, e.y)
+            if (onExit) {
+                if (e.actionMasked == MotionEvent.ACTION_UP && exitBox.contains(e.x, e.y)) activity.exitDesktop()
+                return true
+            }
             val b = bitmap ?: return true
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> { lastX = e.x; lastY = e.y; moved = 0f; fingers = 1 }
@@ -247,21 +270,52 @@ class X11Activity : Activity() {
     }
 
     companion object {
-        fun start(c: Context) {
-            val script = File(c.filesDir, "usr/bin/zx11")
-            val p = "/data/data/com.termux/files/usr"
-            script.writeText(
-                "#!$p/bin/bash\n" +
-                    "command -v Xvnc >/dev/null && command -v startxfce4 >/dev/null || " +
+        private var desktop: TerminalSession? = null
+        private const val P = "/data/data/com.termux/files/usr"
+
+        private fun script(c: Context, name: String, body: String) {
+            val f = File(c.filesDir, "usr/bin/$name")
+            f.writeText("#!$P/bin/bash\n$body")
+            f.setExecutable(true)
+        }
+
+        private fun writeScripts(c: Context) {
+            script(c, "zx11",
+                "command -v Xvnc >/dev/null && command -v startxfce4 >/dev/null || " +
                     "{ pkg install -y x11-repo && pkg install -y tigervnc xfce4; } || exit 1\n" +
-                    "pkill -x Xvnc 2>/dev/null; sleep 1\n" +
-                    "rm -f $p/tmp/.X1-lock $p/tmp/.X11-unix/X1\n" +
+                    "pkill -x Xvnc; sleep 1\n" +
+                    "rm -f $P/tmp/.X1-lock $P/tmp/.X11-unix/X1\n" +
                     "Xvnc :1 -geometry 1280x720 -depth 24 -SecurityTypes None -localhost &\n" +
-                    "sleep 2\nDISPLAY=:1 startxfce4\n"
-            )
-            script.setExecutable(true)
-            Terms.send("\u0015zx11\r")
-            c.startActivity(android.content.Intent(c, X11Activity::class.java))
+                    "sleep 2\nDISPLAY=:1 startxfce4\npkill -x Xvnc\n")
+            script(c, "zubuntu", """
+                R=${'$'}HOME/ubuntu
+                unset LD_PRELOAD PROOT_LOADER
+                export PROOT_TMP_DIR=$P/tmp
+                if [ ! -f ${'$'}R/.siap ]; then
+                  pkg install -y proot curl tar || exit 1
+                  U=https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release
+                  F=${'$'}(curl -fsSL ${'$'}U/SHA256SUMS | grep -o 'ubuntu-base-[0-9.]*-base-arm64.tar.gz' | tail -1)
+                  curl -fL ${'$'}U/${'$'}F -o ${'$'}HOME/ubuntu.tar.gz || exit 1
+                  mkdir -p ${'$'}R
+                  proot --link2symlink tar -xzf ${'$'}HOME/ubuntu.tar.gz -C ${'$'}R --exclude='dev/*'
+                  echo 'nameserver 8.8.8.8' > ${'$'}R/etc/resolv.conf
+                  echo 'APT::Sandbox::User "root";' > ${'$'}R/etc/apt/apt.conf.d/99root && touch ${'$'}R/.siap
+                fi
+                exec proot -0 --link2symlink -r ${'$'}R -b /dev -b /proc -b /sys -b $P/tmp:/tmp -w /root \
+                  /usr/bin/env -i HOME=/root TERM=xterm-256color DISPLAY=:1 PATH=/usr/sbin:/usr/bin:/sbin:/bin /bin/bash -l
+            """.trimIndent() + "\n")
+        }
+
+        fun start(c: Context) {
+            writeScripts(c)
+            if (desktop?.isRunning != true || desktop !in Terms.sessions) {
+                Terms.add(c.applicationContext)
+                val s = Terms.current
+                desktop = s
+                // tunggu shell siap sebelum mengirim perintah
+                Handler(Looper.getMainLooper()).postDelayed({ s?.write("zx11 && exit\r") }, 1500)
+            }
+            c.startActivity(Intent(c, X11Activity::class.java))
         }
     }
 }
