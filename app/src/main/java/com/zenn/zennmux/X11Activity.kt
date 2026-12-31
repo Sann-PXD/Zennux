@@ -38,10 +38,13 @@ class X11Activity : Activity() {
     }
 
     @Suppress("DEPRECATION")
-    override fun onBackPressed() {
+    fun toggleKeyboard() {
         screen.requestFocus()
         getSystemService(InputMethodManager::class.java).toggleSoftInput(InputMethodManager.SHOW_FORCED, 0)
     }
+
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() = toggleKeyboard()
 
     override fun onDestroy() {
         screen.close()
@@ -74,6 +77,7 @@ class X11Activity : Activity() {
         private val d = resources.displayMetrics.density
         private val exitBox = RectF(8 * d, 8 * d, 72 * d, 36 * d)
         private val backBox = RectF(8 * d, 42 * d, 72 * d, 70 * d)
+        private val keyBox = RectF(8 * d, 76 * d, 72 * d, 104 * d)
         private val dst = RectF()
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 36f; color = Color.WHITE }
         private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -178,6 +182,11 @@ class X11Activity : Activity() {
             writeByte(4); writeByte(if (down) 1 else 0); writeShort(0); writeInt(sym)
         }
 
+        private fun button(canvas: Canvas, box: RectF, text: String, fill: Paint) {
+            canvas.drawRoundRect(box, 8 * d, 8 * d, fill)
+            canvas.drawText(text, box.centerX(), box.centerY() + 4 * d, label)
+        }
+
         override fun onDraw(canvas: Canvas) {
             canvas.drawColor(Color.BLACK)
             val b = bitmap
@@ -194,19 +203,22 @@ class X11Activity : Activity() {
                 val arrow = Path().apply { moveTo(x, y); lineTo(x, y + 34); lineTo(x + 9, y + 25); lineTo(x + 24, y + 25); close() }
                 canvas.drawPath(arrow, paint)
             }
-            canvas.drawRoundRect(exitBox, 8 * d, 8 * d, red)
-            canvas.drawText("EXIT", exitBox.centerX(), exitBox.centerY() + 4 * d, label)
-            canvas.drawRoundRect(backBox, 8 * d, 8 * d, gray)
-            canvas.drawText("KEMBALI", backBox.centerX(), backBox.centerY() + 4 * d, label)
+            button(canvas, exitBox, "EXIT", red)
+            button(canvas, backBox, "KEMBALI", gray)
+            button(canvas, keyBox, "⌨", gray)
         }
 
         override fun onTouchEvent(e: MotionEvent): Boolean {
             if (e.actionMasked == MotionEvent.ACTION_DOWN) {
-                pressed = listOf(exitBox, backBox).firstOrNull { it.contains(e.x, e.y) }
+                pressed = listOf(exitBox, backBox, keyBox).firstOrNull { it.contains(e.x, e.y) }
             }
             pressed?.let {
                 if (e.actionMasked == MotionEvent.ACTION_UP && it.contains(e.x, e.y)) {
-                    if (it === exitBox) activity.exitDesktop() else activity.finish()
+                    when {
+                        it === exitBox -> activity.exitDesktop()
+                        it === backBox -> activity.finish()
+                        else -> activity.toggleKeyboard()
+                    }
                 }
                 return true
             }
