@@ -31,11 +31,14 @@ object Terms : TerminalSessionClient, TerminalViewClient {
         val talloc = File(lib, "libtalloc.so.2")
         talloc.delete()
         Os.symlink("$native/libtalloc.so", talloc.path)
+        // cache apt ada di luar folder files, jadi harus disambungkan juga
+        File(c.cacheDir, "apt/archives/partial").mkdirs()
 
         val root = "/data/data/com.termux/files"
         val usr = "$root/usr"
         val args = mutableListOf(
-            "proot", "--kill-on-exit", "-b", "$files:$root", "-w", "$root/home",
+            "proot", "--kill-on-exit", "-b", "$files:$root",
+            "-b", "${c.cacheDir.path}:/data/data/com.termux/cache", "-w", "$root/home",
             "$usr/bin/env", "-u", "LD_LIBRARY_PATH"
         )
         if (File(files, "usr/lib/libtermux-exec.so").exists()) args += "LD_PRELOAD=$usr/lib/libtermux-exec.so"
