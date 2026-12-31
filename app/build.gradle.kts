@@ -5,12 +5,16 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-// Font pixel diunduh otomatis saat build
+// Font pixel diunduh saat build, link kedua dipakai jika yang pertama gagal
 val pixel = file("src/main/assets/pixel.ttf")
 if (!pixel.exists()) {
+    val links = listOf(
+        "https://raw.githubusercontent.com/IdreesInc/Monocraft/main/dist/Monocraft-ttf/Monocraft.ttf",
+        "https://github.com/IdreesInc/Monocraft/releases/latest/download/Monocraft.ttc"
+    )
+    val bytes = links.firstNotNullOfOrNull { runCatching { URI(it).toURL().readBytes() }.getOrNull() }
+        ?: error("Font Monocraft gagal diunduh")
     pixel.parentFile.mkdirs()
-    val bytes = URI("https://cdn.jsdelivr.net/gh/IdreesInc/Monocraft@main/dist/Monocraft-ttf/Monocraft.ttf")
-        .toURL().readBytes()
     pixel.writeBytes(bytes)
 }
 
