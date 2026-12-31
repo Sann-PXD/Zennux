@@ -28,20 +28,25 @@ jobs:
           fi
       - name: Ambil proot
         run: |
-          BASE=https://packages.termux.dev/apt/termux-main
-          curl -fsSL $BASE/dists/stable/main/binary-aarch64/Packages -o Packages
-          for p in proot libtalloc libandroid-shmem; do
-            f=$(awk -v p="$p" '$1=="Package:"{n=$2} $1=="Filename:" && n==p {print $2}' Packages)
-            curl -fsSL "$BASE/$f" -o $p.deb
-            dpkg-deb -x $p.deb deb
+          set -x
+          for BASE in https://packages.termux.dev/apt/termux-main \
+                      https://packages-cf.termux.dev/apt/termux-main \
+                      https://grimler.se/termux/termux-main; do
+            curl -fsSL --retry 3 "$BASE/dists/stable/main/binary-aarch64/Packages" -o Packages && break
           done
-          U=deb/data/data/com.termux/files/usr
+          for p in proot libtalloc libandroid-shmem; do
+            f=$(awk -v p="$p" '$1=="Package:"{n=$2} $1=="Filename:" && n==p {print $2; exit}' Packages)
+            test -n "$f"
+            curl -fsSL --retry 3 "$BASE/$f" -o "$p.deb"
+            dpkg-deb -x "$p.deb" deb
+          done
           J=app/src/main/jniLibs/arm64-v8a
           mkdir -p $J
-          cp $U/bin/proot $J/libproot.so
-          cp $U/libexec/proot/loader $J/libproot-loader.so
-          cp -L $U/lib/libtalloc.so.2 $J/libtalloc.so
-          cp $U/lib/libandroid-shmem.so $J/
+          cp "$(find deb -path '*/bin/proot' | head -1)" $J/libproot.so
+          cp "$(find deb -path '*/libexec/proot/loader' | head -1)" $J/libproot-loader.so
+          cp -L "$(find deb -name 'libtalloc.so.2' | head -1)" $J/libtalloc.so
+          cp -L "$(find deb -name 'libandroid-shmem.so' | head -1)" $J/libandroid-shmem.so
+          ls -l $J
       - name: Build
         run: gradle assembleRelease -PversionCode=${{ github.run_number }}
       - name: Siapkan rilis
@@ -49,7 +54,7 @@ jobs:
           V=$(grep VERSION_NAME gradle.properties | cut -d= -f2)
           echo "V=$V" >> $GITHUB_ENV
           cp app/build/outputs/apk/release/app-release.apk Zennmux-v$V.apk
-          echo "Build #${{ github.run_number }}: ${{ github.event.head_commit.message }}" > notes.md
+          echo "Build #${{ github.run_number }}" > notes.md
           echo "SHA256: $(sha256sum Zennmux-v$V.apk | cut -d' ' -f1)" >> notes.md
       - uses: softprops/action-gh-release@v2
         with:
