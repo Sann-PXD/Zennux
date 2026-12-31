@@ -79,6 +79,7 @@ class X11Activity : Activity() {
         private val backBox = RectF(8 * d, 42 * d, 72 * d, 70 * d)
         private val keyBox = RectF(8 * d, 76 * d, 72 * d, 104 * d)
         private val dst = RectF()
+        private val smooth = Paint(Paint.FILTER_BITMAP_FLAG)
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 36f; color = Color.WHITE }
         private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             textSize = 11 * d
@@ -110,7 +111,8 @@ class X11Activity : Activity() {
         private fun session() {
             val s = Socket("127.0.0.1", 5901).also { socket = it }
             s.use {
-                val i = DataInputStream(BufferedInputStream(s.getInputStream(), 65536))
+                s.tcpNoDelay = true
+                val i = DataInputStream(BufferedInputStream(s.getInputStream(), 262144))
                 val o = DataOutputStream(s.getOutputStream())
                 i.readFully(ByteArray(12))
                 o.write("RFB 003.008\n".toByteArray())
@@ -130,6 +132,9 @@ class X11Activity : Activity() {
                 cy = h / 2f
                 out = o
                 request(false, w, h)
+                // buffer dipakai ulang agar tidak sering dibersihkan memori
+                val raw = ByteArray(w * h * 4)
+                val px = IntArray(w * h)
                 while (alive) {
                     when (i.readUnsignedByte()) {
                         0 -> {
@@ -140,12 +145,11 @@ class X11Activity : Activity() {
                                 val rw = i.readUnsignedShort()
                                 val rh = i.readUnsignedShort()
                                 check(i.readInt() == 0)
-                                val raw = ByteArray(rw * rh * 4)
-                                i.readFully(raw)
-                                val px = IntArray(rw * rh)
-                                ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN).asIntBuffer().get(px)
-                                for (n in px.indices) px[n] = px[n] or 0xFF000000.toInt()
-                                if (rw > 0 && rh > 0) b.setPixels(px, 0, rw, x, y, rw, rh)
+                                val count = rw * rh
+                                i.readFully(raw, 0, count * 4)
+                                ByteBuffer.wrap(raw, 0, count * 4).order(ByteOrder.LITTLE_ENDIAN).asIntBuffer().get(px, 0, count)
+                                for (n in 0 until count) px[n] = px[n] or 0xFF000000.toInt()
+                                if (count > 0) b.setPixels(px, 0, rw, x, y, rw, rh)
                             }
                             postInvalidate()
                             Thread.sleep(16)
@@ -197,7 +201,7 @@ class X11Activity : Activity() {
                 val left = (width - b.width * scale) / 2
                 val top = (height - b.height * scale) / 2
                 dst.set(left, top, left + b.width * scale, top + b.height * scale)
-                canvas.drawBitmap(b, null, dst, null)
+                canvas.drawBitmap(b, null, dst, smooth)
                 val x = left + cx * scale
                 val y = top + cy * scale
                 val arrow = Path().apply { moveTo(x, y); lineTo(x, y + 34); lineTo(x + 9, y + 25); lineTo(x + 24, y + 25); close() }
@@ -231,8 +235,8 @@ class X11Activity : Activity() {
                     val dy = e.y - lastY
                     moved += abs(dx) + abs(dy)
                     if (fingers == 1) {
-                        cx = (cx + dx).coerceIn(0f, b.width - 1f)
-                        cy = (cy + dy).coerceIn(0f, b.height - 1f)
+                        cx = (cx + dx * 0.6f).coerceIn(0f, b.width - 1f)
+                        cy = (cy + dy * 0.6f).coerceIn(0f, b.height - 1f)
                         pointer(0)
                         invalidate()
                     } else if (abs(dy) > 25) click(if (dy > 0) 8 else 16)
@@ -305,13 +309,25 @@ class X11Activity : Activity() {
         }
 
         private fun writeScripts(c: Context) {
-            script(c, "zx11",
-                "command -v Xvnc >/dev/null && command -v startxfce4 >/dev/null || " +
-                    "{ pkg install -y x11-repo && pkg install -y tigervnc xfce4; } || exit 1\n" +
-                    "pkill -x Xvnc; sleep 1\n" +
-                    "rm -f $P/tmp/.X1-lock $P/tmp/.X11-unix/X1\n" +
-                    "Xvnc :1 -geometry 1280x720 -depth 24 -SecurityTypes None -localhost &\n" +
-                    "sleep 2\nDISPLAY=:1 startxfce4\npkill -x Xvnc\n")
+            script(c, "zx11", """
+                if ! command -v Xvnc >/dev/null || ! command -v startxfce4 >/dev/null; then
+                  pkg install -y x11-repo && pkg install -y tigervnc xfce4 || exit 1
+                fi
+                command -v virgl_test_server_android >/dev/null || { pkg install -y x11-repo && pkg install -y virglrenderer-android mesa; }
+                pkill -x Xvnc; pkill -f virgl_test_server; sleep 1
+                rm -f $P/tmp/.X1-lock $P/tmp/.X11-unix/X1
+                Xvnc :1 -geometry 960x540 -depth 24 -SecurityTypes None -localhost &
+                # virgl hanya dipakai kalau servernya berhasil hidup
+                if command -v virgl_test_server_android >/dev/null; then
+                  virgl_test_server_android >/dev/null 2>&1 &
+                  V=${'$'}!
+                  sleep 1
+                  kill -0 ${'$'}V 2>/dev/null && export GALLIUM_DRIVER=virpipe MESA_GL_VERSION_OVERRIDE=4.0
+                fi
+                sleep 2
+                DISPLAY=:1 startxfce4
+                pkill -x Xvnc; pkill -f virgl_test_server
+            """.trimIndent() + "\n")
             script(c, "zubuntu", """
                 R=${'$'}HOME/ubuntu
                 unset LD_PRELOAD PROOT_LOADER
